@@ -437,9 +437,9 @@ class MuMuIpcSession:
                     return None
             self._last_size = (width, height)
             rgba = np.ctypeslib.as_array(self._pixel_buf).reshape((height, width, 4))
-            flipped = np.ascontiguousarray(rgba[::-1])
-            frame = cv2.cvtColor(flipped, cv2.COLOR_RGBA2BGR)
-            if not np.any(frame):
+            frame = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
+            cv2.flip(frame, 0, dst=frame)
+            if not np.any(frame[::32, ::32]) and not np.any(frame):
                 return None
             return frame
 

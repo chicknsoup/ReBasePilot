@@ -286,7 +286,7 @@ class Bot:
                 self._emit_loot_update()
             try:
                 from app.services.neural_ocr import NeuralOcrService
-                NeuralOcrService.unload_if_idle(45.0)
+                NeuralOcrService.unload_if_idle()
             except Exception:
                 pass
             import gc
@@ -2339,7 +2339,7 @@ deselect, which would eat the upcoming Attack click.'''
             if x:
                 return True
         for name in ('endbattle.png', 'surrender.png'):
-            x, _y = self._match_ui_control(frame, name, region=bot_roi)
+            x, _y = self._match_ui_control(frame, name, region=bot_roi, skip_primary_template=True)
             if x:
                 return True
         return False
@@ -3397,18 +3397,18 @@ OCR is limited to the right half of the window unless ``region`` is passed expli
             self._update_config_size(frame)
             search_region = self._search_region_for_template(frame, template, region, y_anchor, y_slop)
             return self._match_ui_control(frame, template, threshold=threshold, region=search_region)
-    def _match_ui_control(self, frame, template, threshold=0.8, region=None):
+    def _match_ui_control(self, frame, template, threshold=0.8, region=None, *, skip_primary_template=False):
         """Prefer existing art, then recognize a current visible navigation label."""
-        point = self.vision.find_template(frame, template, threshold=threshold, region=region)
-        if point[0] is not None:
-            return point
+        if not skip_primary_template:
+            point = self.vision.find_template(frame, template, threshold=threshold, region=region)
+            if point[0] is not None:
+                return point
+        if template in (*_HOME_VILLAGE_BUILDER_TEMPLATES, 'mbuilder.png'):
+            height, width = frame.shape[:2]
+            new_hud = (width // 2, height // 2, width - width // 2, height - height // 2)
+            return self.vision.find_template(frame, template, threshold=threshold, region=new_hud)
         else:
-            if template in (*_HOME_VILLAGE_BUILDER_TEMPLATES, 'mbuilder.png'):
-                height, width = frame.shape[:2]
-                new_hud = (width // 2, height // 2, width - width // 2, height - height // 2)
-                return self.vision.find_template(frame, template, threshold=threshold, region=new_hud)
-            else:
-                return find_navigation_fallback(frame, self.vision, template, region=region)
+            return find_navigation_fallback(frame, self.vision, template, region=region)
     def _wait_for_any_image(self, templates, timeout=10, error=True, threshold=0.8, region=None, region_from_frame=None):
         """First ordered template match wins (checked left-to-right each frame)."""
         start = time.time()
@@ -3455,7 +3455,7 @@ OCR is limited to the right half of the window unless ``region`` is passed expli
             # pass 2: navigation-label OCR fallback only periodically after initial cloud polls
             if poll_idx >= 4 and poll_idx % 4 == 0:
                 for template in templates:
-                    x, y = self._match_ui_control(frame, template, threshold=threshold, region=regions[template])
+                    x, y = self._match_ui_control(frame, template, threshold=threshold, region=regions[template], skip_primary_template=True)
                     if x:
                         return (x, y)
             poll_idx += 1

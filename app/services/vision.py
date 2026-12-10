@@ -5,6 +5,7 @@
 
 import difflib
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,8 +133,43 @@ try:
             'okay.png',
             'chest_tap.png',
         })
+        _RAW_TEMPLATE_CACHE: Dict[str, Tuple[int, np.ndarray]] = {}
+        _SCALED_TEMPLATE_CACHE: Dict[Tuple[str, int, int, int, int], np.ndarray] = {}
         @staticmethod
-        def _resize_template_for_screen(template, screen_img):
+        def _load_template_bgr(template_path: str):
+            '''Load a BGR template PNG with mtime-validated in-memory caching.'''
+            try:
+                mtime_ns = os.stat(template_path).st_mtime_ns
+            except OSError:
+                return (None, None)
+            cached = VisionService._RAW_TEMPLATE_CACHE.get(template_path)
+            if cached is not None and cached[0] == mtime_ns:
+                return (cached[1], (template_path, mtime_ns))
+            img = cv2.imread(template_path)
+            if img is None:
+                return (None, None)
+            if len(VisionService._RAW_TEMPLATE_CACHE) >= 192:
+                VisionService._RAW_TEMPLATE_CACHE.clear()
+            VisionService._RAW_TEMPLATE_CACHE[template_path] = (mtime_ns, img)
+            return (img, (template_path, mtime_ns))
+        @staticmethod
+        def _resize_cached(template, new_w: int, new_h: int, interp: int, cache_key = None):
+            (t_h, t_w) = template.shape[:2]
+            if new_w == t_w and new_h == t_h:
+                return template
+            if cache_key is not None:
+                skey = (cache_key[0], cache_key[1], new_w, new_h, interp)
+                hit = VisionService._SCALED_TEMPLATE_CACHE.get(skey)
+                if hit is not None:
+                    return hit
+                resized = cv2.resize(template, (new_w, new_h), interpolation = interp)
+                if len(VisionService._SCALED_TEMPLATE_CACHE) >= 512:
+                    VisionService._SCALED_TEMPLATE_CACHE.clear()
+                VisionService._SCALED_TEMPLATE_CACHE[skey] = resized
+                return resized
+            return cv2.resize(template, (new_w, new_h), interpolation = interp)
+        @staticmethod
+        def _resize_template_for_screen(template, screen_img, cache_key = None):
             '''Resize reference PNG templates to match the current capture and UI DPI scale.'''
             (sx, sy) = VisionService._template_scale_xy(screen_img)
             ui_s = VisionService._active_ui_scale
@@ -145,14 +181,21 @@ try:
             new_w = max(1, int(round(t_w * sx)))
             new_h = max(1, int(round(t_h * sy)))
             interp = cv2.INTER_AREA if min(sx, sy) < 1 else cv2.INTER_CUBIC
-            return cv2.resize(template, (new_w, new_h), interpolation = interp)
+            return VisionService._resize_cached(template, new_w, new_h, interp, cache_key = cache_key)
         @staticmethod
-        def _best_scaled_template(template, screen_img, search_img, template_name = ''):
-            '''Return the resized template at the best matching scale factor, adapting automatically to emulator UI DPI (e.g. 240 DPI MuMu vs 320 DPI GPG).'''
-            (sx, sy) = VisionService._template_scale_xy(screen_img)
-            (h_scr, w_scr) = screen_img.shape[:2]
+        def _match_best_scaled_template(template, screen_img, search_img, template_name = '', *, scale_template = True, cache_key = None):
+            '''Match ``template`` across candidate UI DPI scales and return ``(best_tpl, max_val, max_loc)`` without re-running ``matchTemplate``.'''
             (t_h, t_w) = template.shape[:2]
             (s_h, s_w) = search_img.shape[:2]
+            if not scale_template:
+                if t_w > s_w or t_h > s_h:
+                    return (None, 0.0, None)
+                result = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
+                (_, max_val, _, max_loc) = cv2.minMaxLoc(result)
+                return (template, float(max_val), max_loc)
+
+            (sx, sy) = VisionService._template_scale_xy(screen_img)
+            (h_scr, w_scr) = screen_img.shape[:2]
             active = VisionService._active_ui_scale
             if template_name in VisionService._MULTISCALE_WALL_TEMPLATES:
                 primary_factors = tuple(dict.fromkeys([round(active * f, 4) for f in VisionService._WALL_TEMPLATE_SCALE_FACTORS] + list(VisionService._WALL_TEMPLATE_SCALE_FACTORS)))
@@ -171,13 +214,19 @@ try:
                 primary_factors = (1.0,)
 
             need_calibration = VisionService._ui_scale_calibrated_size != (w_scr, h_scr)
-            # Fast path once DPI scale is calibrated for this capture size: skip redundant matchTemplate inside _best_scaled_template
             if not need_calibration and len(primary_factors) == 1 and abs(sx - sy) <= 0.01:
-                return VisionService._resize_template_for_screen(template, screen_img)
+                tpl = VisionService._resize_template_for_screen(template, screen_img, cache_key = cache_key)
+                (th2, tw2) = tpl.shape[:2]
+                if tw2 > s_w or th2 > s_h:
+                    return (None, 0.0, None)
+                result = cv2.matchTemplate(search_img, tpl, cv2.TM_CCOEFF_NORMED)
+                (_, max_val, _, max_loc) = cv2.minMaxLoc(result)
+                return (tpl, float(max_val), max_loc)
 
             def _eval_factors(factor_seq):
                 best_cand = None
                 best_val = -2.0
+                best_loc = None
                 best_f = active
                 for factor in factor_seq:
                     scale_pairs = [(sx * factor, sy * factor)]
@@ -189,37 +238,45 @@ try:
                         if new_w > s_w or new_h > s_h:
                             continue
                         interp = cv2.INTER_AREA if min(fx, fy) < 1 else cv2.INTER_CUBIC
-                        cand = cv2.resize(template, (new_w, new_h), interpolation = interp)
-                        (_, val, _, _) = cv2.minMaxLoc(cv2.matchTemplate(search_img, cand, cv2.TM_CCOEFF_NORMED))
+                        cand = VisionService._resize_cached(template, new_w, new_h, interp, cache_key = cache_key)
+                        (_, val, _, loc) = cv2.minMaxLoc(cv2.matchTemplate(search_img, cand, cv2.TM_CCOEFF_NORMED))
                         if float(val) > best_val:
                             best_val = float(val)
                             best_cand = cand
+                            best_loc = loc
                             best_f = factor
                             if best_val >= 0.82:
-                                return (best_cand, best_val, best_f)
-                return (best_cand, best_val, best_f)
+                                return (best_cand, best_val, best_loc, best_f)
+                return (best_cand, best_val, best_loc, best_f)
 
-            (best_tpl, best_score, best_factor) = _eval_factors(primary_factors)
+            (best_tpl, best_score, best_loc, best_factor) = _eval_factors(primary_factors)
             is_anchor = template_name in VisionService._UI_SCALE_ANCHOR_TEMPLATES
             if best_score >= 0.78:
                 if need_calibration and is_anchor and best_score >= 0.85 and min(t_h, t_w) >= 20:
                     VisionService._active_ui_scale = float(best_factor)
                     VisionService._ui_scale_calibrated_size = (w_scr, h_scr)
-                return best_tpl
+                return (best_tpl, best_score, best_loc)
 
             if need_calibration and is_anchor:
                 extra = [f for f in VisionService._UI_DPI_SCALE_CANDIDATES if all(abs(f - pf) > 0.01 for pf in primary_factors)]
                 if extra:
-                    (cand_tpl, cand_score, cand_factor) = _eval_factors(extra)
+                    (cand_tpl, cand_score, cand_loc, cand_factor) = _eval_factors(extra)
                     if cand_score > best_score:
-                        (best_tpl, best_score, best_factor) = (cand_tpl, cand_score, cand_factor)
+                        (best_tpl, best_score, best_loc, best_factor) = (cand_tpl, cand_score, cand_loc, cand_factor)
                     if best_score >= 0.85 and min(t_h, t_w) >= 20:
                         if abs(VisionService._active_ui_scale - best_factor) > 0.01 or need_calibration:
                             logger.info('Calibrated UI DPI scale %.2fx for %dx%d frame (via %s, score=%.3f)', best_factor, w_scr, h_scr, template_name or 'template', best_score)
                         VisionService._active_ui_scale = float(best_factor)
                         VisionService._ui_scale_calibrated_size = (w_scr, h_scr)
 
-            return best_tpl if best_tpl is not None else VisionService._resize_template_for_screen(template, screen_img)
+            if best_tpl is None:
+                return (None, 0.0, None)
+            return (best_tpl, best_score, best_loc)
+        @staticmethod
+        def _best_scaled_template(template, screen_img, search_img, template_name = '', cache_key = None):
+            '''Return the resized template at the best matching scale factor, adapting automatically to emulator UI DPI (e.g. 240 DPI MuMu vs 320 DPI GPG).'''
+            (best_tpl, _score, _loc) = VisionService._match_best_scaled_template(template, screen_img, search_img, template_name, scale_template = True, cache_key = cache_key)
+            return best_tpl if best_tpl is not None else VisionService._resize_template_for_screen(template, screen_img, cache_key = cache_key)
         @staticmethod
         def bottom_half_region(screen_img):
             '''ROI (x, y, w, h) covering the bottom half of the screenshot.'''
@@ -254,7 +311,7 @@ Returns (center_x, center_y) or (None, None).
             
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     logger.error(f'''Template not found: {template_path}''')
                     return (None, None)
@@ -269,16 +326,17 @@ Returns (center_x, center_y) or (None, None).
                 else:
                     search_img = screen_img
                     (offset_x, offset_y) = (0, 0)
-                if scale_template:
-                    template = VisionService._best_scaled_template(template, screen_img, search_img, template_name)
-                (t_h, t_w) = template.shape[:2]
-                (s_h, s_w) = search_img.shape[:2]
-                if t_w > s_w or t_h > s_h:
+                (matched_tpl, max_val, max_loc) = VisionService._match_best_scaled_template(
+                    template,
+                    screen_img,
+                    search_img,
+                    template_name,
+                    scale_template = scale_template,
+                    cache_key = cache_key,
+                )
+                if matched_tpl is None or max_loc is None or max_val < threshold:
                     return (None, None)
-                result = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
-                (_, max_val, _, max_loc) = cv2.minMaxLoc(result)
-                if max_val < threshold:
-                    return (None, None)
+                (t_h, t_w) = matched_tpl.shape[:2]
                 center_x = offset_x + max_loc[0] + t_w // 2
                 center_y = offset_y + max_loc[1] + t_h // 2
                 return (center_x, center_y)
@@ -300,7 +358,7 @@ Returns (None, None, confidence) if not found above threshold.
             
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     logger.error(f'''Template not found: {template_path}''')
                     return (None, None, 0)
@@ -314,15 +372,19 @@ Returns (None, None, confidence) if not found above threshold.
                 else:
                     search_img = screen_img
                     (offset_x, offset_y) = (0, 0)
-                template = VisionService._best_scaled_template(template, screen_img, search_img, template_name)
-                (t_h, t_w) = template.shape[:2]
-                (s_h, s_w) = search_img.shape[:2]
-                if t_w > s_w or t_h > s_h:
+                (matched_tpl, max_val, max_loc) = VisionService._match_best_scaled_template(
+                    template,
+                    screen_img,
+                    search_img,
+                    template_name,
+                    scale_template = True,
+                    cache_key = cache_key,
+                )
+                if matched_tpl is None or max_loc is None:
                     return (None, None, 0)
-                result = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
-                (_, max_val, _, max_loc) = cv2.minMaxLoc(result)
                 if max_val < threshold:
                     return (None, None, float(max_val))
+                (t_h, t_w) = matched_tpl.shape[:2]
                 center_x = offset_x + max_loc[0] + t_w // 2
                 center_y = offset_y + max_loc[1] + t_h // 2
                 return (center_x, center_y, float(max_val))
@@ -350,7 +412,7 @@ Returns (None, None, confidence) if not found above threshold.
             
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     logger.error(f'''Template not found: {template_path}''')
                     return (0, None, None)
@@ -364,13 +426,17 @@ Returns (None, None, confidence) if not found above threshold.
                 else:
                     search_img = screen_img
                     (offset_x, offset_y) = (0, 0)
-                template = VisionService._best_scaled_template(template, screen_img, search_img, template_name)
-                (t_h, t_w) = template.shape[:2]
-                (s_h, s_w) = search_img.shape[:2]
-                if t_w > s_w or t_h > s_h:
+                (matched_tpl, max_val, max_loc) = VisionService._match_best_scaled_template(
+                    template,
+                    screen_img,
+                    search_img,
+                    template_name,
+                    scale_template = True,
+                    cache_key = cache_key,
+                )
+                if matched_tpl is None or max_loc is None:
                     return (0, None, None)
-                result = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
-                (_, max_val, _, max_loc) = cv2.minMaxLoc(result)
+                (t_h, t_w) = matched_tpl.shape[:2]
                 center_x = offset_x + max_loc[0] + t_w // 2
                 center_y = offset_y + max_loc[1] + t_h // 2
                 return (float(max_val), center_x, center_y)
@@ -441,7 +507,7 @@ and value at least ``sat_floor`` / ``val_floor``.
                 return []
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     return []
                 (frame_h, frame_w) = screen_img.shape[:2]
@@ -466,7 +532,7 @@ and value at least ``sat_floor`` / ``val_floor``.
                     if t_w > s_w or t_h > s_h:
                         continue
                     interp = cv2.INTER_AREA if min(sx * factor, sy * factor) < 1 else cv2.INTER_CUBIC
-                    cand = cv2.resize(template, (t_w, t_h), interpolation = interp)
+                    cand = VisionService._resize_cached(template, t_w, t_h, interp, cache_key = cache_key)
                     work = cv2.matchTemplate(search_img, cand, cv2.TM_CCOEFF_NORMED)
                     pad_x = max(1, int(round(t_w * 0.5)))
                     pad_y = max(1, int(round(t_h * 0.5)))
@@ -666,11 +732,11 @@ Best ``cv2.matchTemplate`` match: ``(left, top, t_w, t_h, score)``.
             
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     logger.error(f'''Template not found: {template_path}''')
                     return (None, None, None, None, 0)
-                template = VisionService._resize_template_for_screen(template, screen_img)
+                template = VisionService._resize_template_for_screen(template, screen_img, cache_key = cache_key)
                 if region:
                     (x, y, w, h) = region
                     (h_screen, w_screen) = screen_img.shape[:2]
@@ -707,7 +773,7 @@ Best ``cv2.matchTemplate`` match: ``(left, top, t_w, t_h, score)``.
             
             try:
                 template_path = str(get_template_path(template_name))
-                template = cv2.imread(template_path)
+                (template, cache_key) = VisionService._load_template_bgr(template_path)
                 if template is None:
                     logger.error(f'''Template not found: {template_path}''')
                     return []
@@ -722,7 +788,7 @@ Best ``cv2.matchTemplate`` match: ``(left, top, t_w, t_h, score)``.
                 else:
                     search_img = screen_img
                     (offset_x, offset_y) = (0, 0)
-                template = VisionService._best_scaled_template(template, screen_img, search_img, template_name)
+                template = VisionService._best_scaled_template(template, screen_img, search_img, template_name, cache_key = cache_key)
                 (t_h, t_w) = template.shape[:2]
                 (s_h, s_w) = search_img.shape[:2]
                 if t_w > s_w or t_h > s_h:

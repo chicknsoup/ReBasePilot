@@ -54,7 +54,7 @@ class _OnnxRunner:
             # Prevent ORT's greedy power-of-2 CPU memory arena from hoarding hundreds of MB across variable ROI sizes
             opts.enable_cpu_mem_arena = False
             opts.enable_mem_pattern = False
-            opts.intra_op_num_threads = min(4, max(2, (os.cpu_count() or 4) // 2))
+            opts.intra_op_num_threads = 2
             opts.inter_op_num_threads = 1
             # Disable thread busy-spinning so idle/between-raid CPU stays near 0%
             opts.add_session_config_entry('session.intra_op.allow_spinning', '0')
@@ -247,7 +247,7 @@ class NeuralOcrService:
             return _ENGINE
 
     @staticmethod
-    def unload_if_idle(idle_seconds: float = 45.0) -> bool:
+    def unload_if_idle(idle_seconds: float = 600.0) -> bool:
         """Release ONNX sessions when idle to keep long-running RAM low; reloads lazily on next use."""
         global _ENGINE, _ENGINE_INIT_ATTEMPTED, _LAST_USED_TS
         if _ENGINE is None:
