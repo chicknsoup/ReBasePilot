@@ -1674,6 +1674,7 @@ deselect, which would eat the upcoming Attack click.'''
             logger.info('Star bonus mode: no star bonus template matched on home — nothing to collect. Finishing without attacks.')
             return None
         deadline = start_time + duration_seconds if duration_seconds else None
+        self._home_screen_recovery()
         self._maybe_clan_games()
         self._maybe_clan_assist()
         self._maybe_auto_research()
@@ -2811,12 +2812,17 @@ deselect, which would eat the upcoming Attack click.'''
         return (max(0, min(w - 1, cx + random.randint(-j, j))), max(0, min(h - 1, cy + random.randint(-j, j))))
 
     def _is_chest_tap_screen(self, frame):
-        """True when the Treasure/Event Chest 'Tap!' opening screen is visible."""
+        """True when the Treasure/Event Chest 'Tap!' or Lunchbox rolling-pin opening screen is visible."""
         if frame is None or not getattr(frame, 'size', 0):
             return False
+        fh, fw = frame.shape[:2]
+        if get_template_path('chest_pin.png').exists():
+            pin_bar = (int(fw * 0.38), int(fh * 0.77), max(1, int(fw * 0.24)), max(1, int(fh * 0.14)))
+            px, _py = self.vision.find_template(frame, 'chest_pin.png', threshold=0.75, region=pin_bar)
+            if px is not None:
+                return True
         if not get_template_path('chest_tap.png').exists():
             return False
-        fh, fw = frame.shape[:2]
         top_center = (int(fw * 0.36), int(fh * 0.09), max(1, int(fw * 0.28)), max(1, int(fh * 0.24)))
         tx, _ty = self.vision.find_template(frame, 'chest_tap.png', threshold=0.72, region=top_center)
         if tx is not None:
@@ -2892,7 +2898,7 @@ deselect, which would eat the upcoming Attack click.'''
                         continue
                     return None
             elapsed = time.time() - t0
-            to_wait = max(0.05, 0.45 - elapsed)
+            to_wait = max(0.05, 0.25 - elapsed)
             if self.stop_event.wait(to_wait):
                 return None
         logger.warning(f'''chestcontinue.png not seen within {int(CHEST_TAP_TIMEOUT)}s after chest claim; continuing bot loop''')  # [recovered: decompiler misnested this inside the loop, ending the tap-through after one tap]
