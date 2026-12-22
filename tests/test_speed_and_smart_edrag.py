@@ -46,9 +46,9 @@ class TestWindowTitleVersion(unittest.TestCase):
     def test_version_and_title_formatting(self):
         from app.ui.qt.main_window import format_window_title
 
-        self.assertEqual(__version__, '1.4.10')
-        self.assertEqual(format_window_title('', '1.4.10'), 'BaseLooter v1.4.10')
-        self.assertEqual(format_window_title('Main', '1.4.10'), 'BaseLooter v1.4.10 — Main')
+        self.assertEqual(__version__, '1.5.0')
+        self.assertEqual(format_window_title('', '1.5.0'), 'BaseLooter v1.5.0')
+        self.assertEqual(format_window_title('Main', '1.5.0'), 'BaseLooter v1.5.0 — Main')
 
 
 class TestFastEnemyLootAndSpeed(unittest.TestCase):

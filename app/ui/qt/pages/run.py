@@ -449,6 +449,13 @@ class RunPage(QWidget):
         clan_row.addWidget(clan_cfg)
         extra_box.card_layout.addLayout(clan_row)
 
+        cg_row = QHBoxLayout()
+        self._auto_clan_games = ToggleSwitch('Auto Clan Games', parent=extra_box)
+        self._auto_clan_games.setToolTip('Automatically pick and complete Clan Games challenges between raids (configure scope in Settings).')
+        cg_row.addWidget(self._auto_clan_games)
+        cg_row.addStretch()
+        extra_box.card_layout.addLayout(cg_row)
+
         mr_row = QHBoxLayout()
         self._multi_run = ToggleSwitch('Multi-account rotation', parent=extra_box)
         mr_row.addWidget(self._multi_run)
@@ -912,6 +919,7 @@ class RunPage(QWidget):
         self._upgrade_walls.setChecked(self._settings.value('run/upgradeWalls', False, type=bool))
         self._auto_donate.setChecked(self._settings.value('run/autoDonate', False, type=bool))
         self._auto_request.setChecked(self._settings.value('run/autoRequest', False, type=bool))
+        self._auto_clan_games.setChecked(self._settings.value('run/autoClanGames', False, type=bool))
         minutes = self._settings.value('run/minutes', 15, type=int)
         if 1 <= minutes <= 999:
             self._minutes_spin.setValue(minutes)
@@ -923,6 +931,7 @@ class RunPage(QWidget):
         self._settings.setValue('run/upgradeWalls', self._upgrade_walls.isChecked())
         self._settings.setValue('run/autoDonate', self._auto_donate.isChecked())
         self._settings.setValue('run/autoRequest', self._auto_request.isChecked())
+        self._settings.setValue('run/autoClanGames', self._auto_clan_games.isChecked())
         self._settings.setValue('run/untilMaxed', self._until_maxed.isChecked())
         if self._minutes_spin.value() > 0:
             self._settings.setValue('run/minutes', self._minutes_spin.value())
@@ -982,6 +991,7 @@ class RunPage(QWidget):
             auto_upgrade='off' if builder_base else self._get_auto_upgrade_mode(),
             auto_donate=False if builder_base else self._auto_donate.isChecked(),
             auto_request=False if builder_base else self._auto_request.isChecked(),
+            auto_clan_games=False if builder_base else self._auto_clan_games.isChecked(),
         )
 
     def is_star_bonus_enabled(self):

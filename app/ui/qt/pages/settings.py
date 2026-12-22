@@ -46,6 +46,9 @@ from app.utils.profile_settings_store import (
     CLAN_DONATE_COUNT_MAX,
     CLAN_DONATE_INTERVAL_M_MAX,
     CLAN_DONATE_INTERVAL_M_MIN,
+    CLAN_GAMES_SCOPE_BOTH,
+    CLAN_GAMES_SCOPE_BUILDER,
+    CLAN_GAMES_SCOPE_HOME,
     CLAN_MIN_ELIXIR_K_MAX,
     CLAN_REQUEST_INTERVAL_M_MAX,
     CLAN_REQUEST_INTERVAL_M_MIN,
@@ -69,6 +72,12 @@ logger = setup_logger('SettingsPage')
 OCR_ENGINE_CHOICES = (
     ('Tesseract 5 (Default)', OCR_ENGINE_TESSERACT),
     ('Neural ONNX (PP-OCRv4 + Latin)', OCR_ENGINE_NEURAL),
+)
+
+CLAN_GAMES_SCOPE_CHOICES = (
+    ('Home Village only (Default)', CLAN_GAMES_SCOPE_HOME),
+    ('Both (Home + Builder Base)', CLAN_GAMES_SCOPE_BOTH),
+    ('Builder Base only', CLAN_GAMES_SCOPE_BUILDER),
 )
 
 CLAN_TROOP_CHOICES = (
@@ -567,6 +576,40 @@ class SettingsPage(QWidget):
         pol_sub.card_layout.addLayout(pol_grid)
         card.card_layout.addWidget(pol_sub)
 
+        # 3. Auto Clan Games SubCard
+        cg_sub = SubCard(parent=card)
+        cg_title = QLabel('Auto Clan Games')
+        cg_title.setStyleSheet(f"color: {TOKENS['text']}; font-weight: 600;")
+        cg_sub.card_layout.addWidget(cg_title)
+
+        cg_scope_row = QHBoxLayout()
+        cg_scope_lbl = QLabel('Challenge scope:')
+        cg_scope_lbl.setStyleSheet(f"color: {TOKENS['text_muted']};")
+        cg_scope_row.addWidget(cg_scope_lbl)
+        self._cg_scope = QComboBox()
+        self._cg_scope.addItems([label for label, _key in CLAN_GAMES_SCOPE_CHOICES])
+        self._cg_scope.setToolTip('Default is Home Village only (skips Builder Base challenges).')
+        cg_scope_row.addWidget(self._cg_scope, stretch=1)
+        cg_sub.card_layout.addLayout(cg_scope_row)
+
+        cg_trash_row = QHBoxLayout()
+        self._cg_auto_trash = ToggleSwitch(
+            'Auto-trash unplayable challenges (10m cooldown, never spends Gems)', parent=cg_sub
+        )
+        cg_trash_row.addWidget(self._cg_auto_trash)
+        cg_trash_row.addStretch()
+        cg_sub.card_layout.addLayout(cg_trash_row)
+
+        cg_dry_row = QHBoxLayout()
+        self._cg_dry_run = ToggleSwitch(
+            'Dry run — scan board and log best challenge without clicking Start', parent=cg_sub
+        )
+        cg_dry_row.addWidget(self._cg_dry_run)
+        cg_dry_row.addStretch()
+        cg_sub.card_layout.addLayout(cg_dry_row)
+
+        card.card_layout.addWidget(cg_sub)
+
         return card
 
     # ------------------------------------------------------------------
@@ -665,6 +708,12 @@ class SettingsPage(QWidget):
             ocr_keys.index(settings.ocr_engine) if settings.ocr_engine in ocr_keys else 0
         )
         VisionService.set_ocr_engine(settings.ocr_engine)
+        cg_keys = [key for _label, key in CLAN_GAMES_SCOPE_CHOICES]
+        self._cg_scope.setCurrentIndex(
+            cg_keys.index(settings.clan_games_scope) if settings.clan_games_scope in cg_keys else 0
+        )
+        self._cg_auto_trash.setChecked(bool(settings.clan_games_auto_trash))
+        self._cg_dry_run.setChecked(bool(settings.clan_games_dry_run))
 
     def _on_save(self):
         selected_ocr = OCR_ENGINE_CHOICES[max(0, self._ocr_engine.currentIndex())][1]
@@ -686,6 +735,9 @@ class SettingsPage(QWidget):
                 attack_min_elixir_k=self._attack_min_elixir.value(),
                 attack_max_skips=self._attack_max_skips.value(),
                 ocr_engine=selected_ocr,
+                clan_games_scope=CLAN_GAMES_SCOPE_CHOICES[max(0, self._cg_scope.currentIndex())][1],
+                clan_games_auto_trash=self._cg_auto_trash.isChecked(),
+                clan_games_dry_run=self._cg_dry_run.isChecked(),
             )
         )
         VisionService.set_ocr_engine(selected_ocr)

@@ -14,6 +14,7 @@ import numpy as np
 from typing import Callable, List, Optional, Tuple
 from app.config import ASPECT_16_10, ASPECT_16_9, Config
 from app.core.clan import ClanAssistant, ClanOptions, missing_templates
+from app.core.clan_games import CG_SCOPE_BUILDER, ClanGamesManager, ClanGamesOptions
 from app.core.loot_filter import (
     TEMPLATE_NEXT_BASE,
     LootFilter,
@@ -129,7 +130,9 @@ class Bot:
             self._advisor.stop_event = event
         if getattr(self, '_research_advisor', None) is not None:
             self._research_advisor.stop_event = event
-    def start(self, method, run_time_minutes, star_bonus=False, status_callback=None, loot_callback=None, multi_run_players=None, ranked_fill=False, upgrade_walls=False, earthquake_method=EARTHQUAKE_METHOD_CURVE, builder_base=False, loot_prioritise='both', wall_upgrade_threshold=0, auto_upgrade=MODE_OFF, reserve_builders=1, state_callback=None, upgrade_order=None, clan_options=None, loot_filter=None):
+        if getattr(self, '_clan_games', None) is not None:
+            self._clan_games.stop_event = event
+    def start(self, method, run_time_minutes, star_bonus=False, status_callback=None, loot_callback=None, multi_run_players=None, ranked_fill=False, upgrade_walls=False, earthquake_method=EARTHQUAKE_METHOD_CURVE, builder_base=False, loot_prioritise='both', wall_upgrade_threshold=0, auto_upgrade=MODE_OFF, reserve_builders=1, state_callback=None, upgrade_order=None, clan_options=None, loot_filter=None, clan_games_options=None):
         """Starts the bot loop. With ``multi_run_players``, runs a full session per enabled player.\n``run_time_minutes <= 0`` (single Home Village runs only) means UNLIMITED — farm,\nupgrade and idle until the user stops the bot (\"run until maxed\")."""
         self._status_callback = status_callback
         self._loot_callback = loot_callback
@@ -155,6 +158,8 @@ class Bot:
         self._advisor = None
         self._research_advisor = None
         self._clan_options = clan_options if clan_options is not None else ClanOptions()
+        self._clan_games_options = clan_games_options if clan_games_options is not None else ClanGamesOptions()
+        self._clan_games = None
         self._loot_filter = loot_filter if loot_filter is not None else LootFilter()
         self._loot_filter_off = False
         self._bases_skipped = 0
@@ -770,6 +775,41 @@ deselect, which would eat the upcoming Attack click.'''
             raise
         except Exception:
             logger.warning('Clan assist pass failed; continuing farm loop', exc_info=True)
+            return None
+
+    def _clan_games_manager(self):
+        if getattr(self, '_clan_games', None) is None:
+            self._clan_games = ClanGamesManager(
+                self.window,
+                self.input,
+                self.vision,
+                self.config,
+                self.stop_event,
+                self._clan_games_options,
+                status_callback=getattr(self, '_status_callback', None),
+            )
+        return self._clan_games
+
+    def _maybe_clan_games(self):
+        """Check Clan Games menu, pick a challenge if idle, and optionally switch to BB for BB challenges."""
+        opts = getattr(self, '_clan_games_options', None)
+        if opts is None or not opts.enabled or getattr(self, '_builder_base', False):
+            return None
+        try:
+            mgr = self._clan_games_manager()
+            if mgr.disabled or mgr.completed_max:
+                return None
+            result = mgr.run_pass()
+            if result.active_village == CG_SCOPE_BUILDER and not opts.dry_run and not result.completed_max:
+                logger.info('Clan Games: active Builder Base challenge — switching via boat for 1 quick BB attack')
+                self._ensure_correct_village(builder_base=True)
+                self._run_builder_base_loop(duration_seconds=90, star_bonus=False)
+                self._ensure_correct_village(builder_base=False)
+            return result
+        except InterruptedError:
+            raise
+        except Exception:
+            logger.warning('Clan Games pass failed; continuing farm loop', exc_info=True)
             return None
 
     @staticmethod
@@ -1634,6 +1674,7 @@ deselect, which would eat the upcoming Attack click.'''
             logger.info('Star bonus mode: no star bonus template matched on home — nothing to collect. Finishing without attacks.')
             return None
         deadline = start_time + duration_seconds if duration_seconds else None
+        self._maybe_clan_games()
         self._maybe_clan_assist()
         self._maybe_auto_research()
         self._maybe_upgrade_walls(upgrade_walls)
@@ -1684,6 +1725,7 @@ deselect, which would eat the upcoming Attack click.'''
                     return None
             else:
                 troop_failures = 0
+            self._maybe_clan_games()
             self._maybe_clan_assist()
             self._maybe_auto_research()
             self._maybe_upgrade_walls(upgrade_walls)

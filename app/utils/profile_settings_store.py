@@ -41,6 +41,10 @@ ATTACK_MAX_SKIPS_MAX = 50
 OCR_ENGINE_TESSERACT = 'tesseract'
 OCR_ENGINE_NEURAL = 'neural'
 OCR_ENGINE_OPTIONS = (OCR_ENGINE_TESSERACT, OCR_ENGINE_NEURAL)
+CLAN_GAMES_SCOPE_HOME = 'home'
+CLAN_GAMES_SCOPE_BOTH = 'both'
+CLAN_GAMES_SCOPE_BUILDER = 'builder'
+CLAN_GAMES_SCOPE_OPTIONS = (CLAN_GAMES_SCOPE_HOME, CLAN_GAMES_SCOPE_BOTH, CLAN_GAMES_SCOPE_BUILDER)
 @dataclass
 class ProfileSettings:
     earthquake_method: 'str' = EARTHQUAKE_METHOD_CURVE
@@ -59,6 +63,9 @@ class ProfileSettings:
     attack_min_elixir_k: 'int' = ATTACK_MIN_ELIXIR_K_DEFAULT
     attack_max_skips: 'int' = ATTACK_MAX_SKIPS_DEFAULT
     ocr_engine: 'str' = OCR_ENGINE_TESSERACT
+    clan_games_scope: 'str' = CLAN_GAMES_SCOPE_HOME
+    clan_games_auto_trash: 'bool' = False
+    clan_games_dry_run: 'bool' = False
 def get_settings_path():
     dest = get_user_app_data_dir() / SETTINGS_FILENAME
     ensure_dir(dest.parent)
@@ -123,6 +130,11 @@ def _normalize_ocr_engine(raw):
         return raw.strip().lower()
     return OCR_ENGINE_TESSERACT
 
+def _normalize_clan_games_scope(raw):
+    if isinstance(raw, str) and raw.strip().lower() in CLAN_GAMES_SCOPE_OPTIONS:
+        return raw.strip().lower()
+    return CLAN_GAMES_SCOPE_HOME
+
 
 def _normalize_int(raw, default, low, high):
     try:
@@ -155,6 +167,9 @@ def load_profile_settings():
             attack_min_elixir_k=_normalize_int(raw.get('attack_min_elixir_k'), ATTACK_MIN_ELIXIR_K_DEFAULT, 0, ATTACK_MIN_LOOT_K_MAX),
             attack_max_skips=_normalize_int(raw.get('attack_max_skips'), ATTACK_MAX_SKIPS_DEFAULT, 0, ATTACK_MAX_SKIPS_MAX),
             ocr_engine=_normalize_ocr_engine(raw.get('ocr_engine')),
+            clan_games_scope=_normalize_clan_games_scope(raw.get('clan_games_scope')),
+            clan_games_auto_trash=bool(raw.get('clan_games_auto_trash', False)),
+            clan_games_dry_run=bool(raw.get('clan_games_dry_run', False)),
         )
     except (json.JSONDecodeError, OSError):
         return ProfileSettings()
@@ -179,6 +194,9 @@ def save_profile_settings(settings):
         attack_min_elixir_k=_normalize_int(getattr(settings, 'attack_min_elixir_k', ATTACK_MIN_ELIXIR_K_DEFAULT), ATTACK_MIN_ELIXIR_K_DEFAULT, 0, ATTACK_MIN_LOOT_K_MAX),
         attack_max_skips=_normalize_int(getattr(settings, 'attack_max_skips', ATTACK_MAX_SKIPS_DEFAULT), ATTACK_MAX_SKIPS_DEFAULT, 0, ATTACK_MAX_SKIPS_MAX),
         ocr_engine=_normalize_ocr_engine(getattr(settings, 'ocr_engine', OCR_ENGINE_TESSERACT)),
+        clan_games_scope=_normalize_clan_games_scope(getattr(settings, 'clan_games_scope', CLAN_GAMES_SCOPE_HOME)),
+        clan_games_auto_trash=bool(getattr(settings, 'clan_games_auto_trash', False)),
+        clan_games_dry_run=bool(getattr(settings, 'clan_games_dry_run', False)),
     )
     payload = asdict(normalized)
     path.write_text(json.dumps(payload, indent=2), encoding='utf-8')
