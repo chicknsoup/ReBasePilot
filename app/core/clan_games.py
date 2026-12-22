@@ -347,20 +347,39 @@ class ClanGamesManager:
         if self._is_menu_open(frame):
             return True
 
-        h, w = frame.shape[:2]
-        # Primary: Strongman icon in the bottom-left HUD bar.
-        hx, hy = self._find(
-            frame,
-            TEMPLATE_CG_HUD,
-            threshold=0.75,
-            region=(int(w * 0.15), int(h * 0.78), int(w * 0.40), int(h * 0.22)),
-        )
+        hx, hy = (None, None)
+        for attempt in range(3):
+            if attempt > 0:
+                self._wait(0.5)
+                frame = self._frame()
+                if frame is None:
+                    return False
+                if self._is_menu_open(frame):
+                    return True
+            h, w = frame.shape[:2]
+            # Primary: Strongman icon in the bottom-left HUD bar.
+            hx, hy = self._find(
+                frame,
+                TEMPLATE_CG_HUD,
+                threshold=0.70,
+                region=(int(w * 0.15), int(h * 0.78), int(w * 0.45), int(h * 0.22)),
+            )
+            if hx is None:
+                hx, hy = self._find(frame, TEMPLATE_CG_HUD, threshold=0.68, region=(0, int(h * 0.70), w, int(h * 0.30)))
+            if hx is not None:
+                break
+
         if hx is None:
-            # Fallback: try anywhere on bottom third.
-            hx, hy = self._find(frame, TEMPLATE_CG_HUD, threshold=0.72, region=(0, int(h * 0.70), w, int(h * 0.30)))
-        if hx is None:
-            logger.info('Clan Games: HUD icon not visible (event may not be active or not on Home Village).')
-            return False
+            # Fallback: try clicking the Clan Games Caravan at top-left if we are on Home Village HUD.
+            from app.core.ui_navigation import find_battle_button
+            if find_battle_button(frame, self.vision)[0] is None:
+                logger.info('Clan Games: not on Home Village HUD — skipping this pass.')
+                return False
+            h, w = frame.shape[:2]
+            self.input.scroll(w // 2, h // 2, 20)
+            self._wait(0.35)
+            hx, hy = (int(w * 0.325), int(h * 0.055))
+            logger.info('Clan Games: HUD icon not visible — trying Caravan fallback at (%s, %s)', hx, hy)
 
         self.input.click_at(hx, hy)
         for _ in range(_OPEN_POLLS):
@@ -369,7 +388,7 @@ class ClanGamesManager:
             if self._is_menu_open(f2):
                 self._wait(0.35)  # allow challenge cards to finish fade/slide-in
                 return True
-        self._note_failure('Clan Games menu did not open after clicking HUD icon', self._frame())
+        self._note_failure('Clan Games menu did not open after clicking HUD/Caravan', self._frame())
         return False
 
     def close_menu(self) -> bool:
