@@ -347,6 +347,19 @@ class ClanGamesManager:
         if self._is_menu_open(frame):
             return True
 
+        # If a Star Bonus / Chest Claim popup is sitting over the dimmed Home Village,
+        # skip this pass so recovery can claim it cleanly instead of clicking behind the modal.
+        h_chk, w_chk = frame.shape[:2]
+        cl_x, _ = self._find(
+            frame,
+            'starbonus_claim.png',
+            threshold=0.78,
+            region=(int(w_chk * 0.30), int(h_chk * 0.65), int(w_chk * 0.40), int(h_chk * 0.30)),
+        )
+        if cl_x is not None:
+            logger.info('Clan Games: Star Bonus Claim popup visible — deferring to claim flow.')
+            return False
+
         hx, hy = (None, None)
         for attempt in range(3):
             if attempt == 1:

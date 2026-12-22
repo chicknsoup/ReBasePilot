@@ -2774,6 +2774,8 @@ deselect, which would eat the upcoming Attack click.'''
                 self._record_raid_result(frame)
                 return ('return', rx, ry)
             cx, cy = self.vision.find_template(frame, 'chestclaim.png')
+            if not cx:
+                cx, cy = self.vision.find_template(frame, 'starbonus_claim.png', region=bot_roi)
             if cx:
                 self._record_raid_result(frame)
                 return ('chest', cx, cy)
@@ -2973,9 +2975,11 @@ deselect, which would eat the upcoming Attack click.'''
                     return
                 continue
             cx, cy = self.vision.find_template(frame, 'chestclaim.png', region=bot_roi)
+            if not cx:
+                cx, cy = self.vision.find_template(frame, 'starbonus_claim.png', region=bot_roi)
             if cx:
                 self._record_raid_result(frame)
-                logger.info('Recovery: chestclaim.png visible — running chest flow')
+                logger.info('Recovery: Claim button visible — running chest/star-bonus flow')
                 self.input.click(cx, cy, pause=0.25)
                 self._tap_empty_until_chest_continue()
                 continue
