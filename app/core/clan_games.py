@@ -349,13 +349,20 @@ class ClanGamesManager:
 
         hx, hy = (None, None)
         for attempt in range(3):
-            if attempt > 0:
+            if attempt == 1:
+                # If a building was accidentally selected by empty_pt, the bottom HUD bar is hidden;
+                # tapping top-left forest deselects it and restores the Strongman HUD icon.
+                h0, w0 = frame.shape[:2]
+                self.input.click_at(int(w0 * 0.25), int(h0 * 0.06))
+                self._wait(0.45)
+                frame = self._frame()
+            elif attempt > 1:
                 self._wait(0.5)
                 frame = self._frame()
-                if frame is None:
-                    return False
-                if self._is_menu_open(frame):
-                    return True
+            if frame is None:
+                return False
+            if self._is_menu_open(frame):
+                return True
             h, w = frame.shape[:2]
             # Primary: Strongman icon in the bottom-left HUD bar.
             hx, hy = self._find(
@@ -371,15 +378,23 @@ class ClanGamesManager:
 
         if hx is None:
             # Fallback: try clicking the Clan Games Caravan at top-left if we are on Home Village HUD.
-            from app.core.ui_navigation import find_battle_button
+            from app.core.ui_navigation import find_battle_button, find_ui_label
             if find_battle_button(frame, self.vision)[0] is None:
                 logger.info('Clan Games: not on Home Village HUD — skipping this pass.')
                 return False
             h, w = frame.shape[:2]
             self.input.scroll(w // 2, h // 2, 20)
-            self._wait(0.35)
-            hx, hy = (int(w * 0.325), int(h * 0.055))
-            logger.info('Clan Games: HUD icon not visible — trying Caravan fallback at (%s, %s)', hx, hy)
+            self._wait(0.45)
+            frame = self._frame() or frame
+            # Re-check HUD icon once more after zoom-out
+            hx, hy = self._find(frame, TEMPLATE_CG_HUD, threshold=0.68, region=(0, int(h * 0.70), w, int(h * 0.30)))
+            if hx is None:
+                cx, cy = find_ui_label(frame, self.vision, 'Choose', region=(int(w * 0.20), 0, int(w * 0.30), int(h * 0.25)), min_confidence=40)
+                if cx is not None:
+                    hx, hy = (cx, min(h - 1, cy + int(h * 0.06)))
+                else:
+                    hx, hy = (int(w * 0.347), int(h * 0.183))
+                logger.info('Clan Games: HUD icon not visible — trying Caravan fallback at (%s, %s)', hx, hy)
 
         self.input.click_at(hx, hy)
         for _ in range(_OPEN_POLLS):
